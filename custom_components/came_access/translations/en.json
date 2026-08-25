@@ -3,17 +3,17 @@
     "step": {
       "user": {
         "title": "CAME Access – Login",
-        "description": "Enter your CAME Access cloud account credentials, the Site ID, and the SIP password. The integration will discover your XTS7/BPT unit and AUX outputs.",
+        "description": "Enter your CAME Access cloud account credentials. Site ID and SIP password are optional: fill them in if your account has CAME Connect site access (you also get AUX output buttons). Leave them empty for a single-unit account — the integration then discovers the unit the original way and creates the open-door button only.",
         "data": {
           "username": "Email address",
           "password": "Password",
-          "site_id": "Site ID",
-          "sip_password": "SIP password",
+          "site_id": "Site ID (optional)",
+          "sip_password": "SIP password (optional)",
           "local_ip": "Local IP of XTS7 unit (optional, not used for door-open)"
         },
         "data_description": {
-          "site_id": "The numeric site ID from the CAME Access web app (e.g. the number in the cameconnect.net site URL).",
-          "sip_password": "The SIP password for your Mobile App slot. This is no longer returned by the cloud API, so it must be entered manually.",
+          "site_id": "Only if your account has CAME Connect access: the numeric site ID from the CAME Access web app (the number in the cameconnect.net site URL). Leave empty to discover the single unit through the legacy path.",
+          "sip_password": "The SIP password for your Mobile App slot. Required when a Site ID is given, since the /plants endpoint never returns it. Without a Site ID, leave empty unless discovery reports the password is missing.",
           "local_ip": "Only needed if you want the device info to show a local IP. Leave empty otherwise."
         }
       },
@@ -28,10 +28,11 @@
     "error": {
       "invalid_auth": "Invalid email or password. Please check your CAME Access credentials.",
       "cannot_connect": "Could not reach the CAME Access cloud API. Check your internet connection.",
-      "no_devices": "No compatible XTS7/BPT units found. Make sure the CAME Access app shows the unit and the invitation has been accepted.",
+      "no_devices": "No compatible XTS7/BPT units found. Make sure the CAME Access app shows the unit and the invitation has been accepted. If discovery reports a missing SIP password, enter it above.",
       "device_not_found": "The selected device could not be found.",
       "invalid_site_id": "Site ID must be a number.",
-      "unknown": "Unexpected error. Check the Home Assistant logs for details."
+      "unknown": "Unexpected error. Check the Home Assistant logs for details.",
+      "sip_password_required": "A SIP password is required when a Site ID is given, because the cloud API does not return it. Leave the Site ID empty to use single-unit discovery instead."
     },
     "abort": {
       "already_configured": "This CAME Access account is already configured."
@@ -41,7 +42,7 @@
     "step": {
       "init": {
         "title": "CAME Access Options",
-        "description": "Use 'Re-discover' to refresh SIP parameters from the cloud API (e.g. after a password change or slot reassignment).",
+        "description": "Use 'Re-discover' to refresh SIP parameters from the cloud API (e.g. after a password change or slot reassignment). The same discovery path used at setup is reused.",
         "data": {
           "action": "Action"
         }

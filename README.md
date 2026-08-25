@@ -15,7 +15,7 @@ Sends a SIP `MESSAGE` command over TLS directly to the CAME SIP proxy to trigger
 
 - **Open door / gate** from Home Assistant with a single button press
 - **AUX outputs** — one button per configured AUX output on the entry panel (Aux 1–N, e.g. gate, lights), each sending a BPT `AUX_COMMAND` over SIP
-- **Discovery** of all SIP and BPT parameters via the cloud API's Bearer-only `plants` endpoint (SIP username, BPT addresses, AUX outputs, SIP proxy host)
+- **Discovery** of all SIP and BPT parameters from the cloud API — through the original single-unit chain when you have access to the unit only, or through the Bearer-only `plants` endpoint when you have a CAME Connect Site ID (which additionally yields the AUX outputs)
 - **Transparent OAuth2** login with automatic token refresh
 - **Best-effort cloud wake-up** (`xipregister`) before each SIP command — soft-fails when no device token is available, SIP delivery works regardless
 - **486 Busy handling** — if the unit is in a call, the integration retries automatically (configurable retries + delay)
@@ -59,6 +59,7 @@ config/
         ├── diagnostics.py
         ├── manifest.json
         ├── sensor.py
+        ├── strings.json
         └── translations/
             └── en.json
 ```
@@ -72,7 +73,7 @@ Restart Home Assistant, then add the integration via **Settings → Devices & Se
 - Home Assistant 2024.1 or newer
 - A CAME Access account (same email/password as the mobile app)
 - The Mobile App slot must be **activated** on the XTS7 unit — done once via the CAME Access app or the XTS7 web interface
-- Your **Site ID** (from the CAME Access web app URL) and your Mobile App slot's **SIP password** — see [Configuration](#configuration)
+- *Optionally*, your **Site ID** and your Mobile App slot's **SIP password**, if your account has CAME Connect site access — see [Configuration](#configuration). Accounts with access to the unit only can leave both empty.
 
 ---
 
@@ -84,25 +85,31 @@ You will be asked for:
 |---|---|
 | **Email address** | Your CAME Access account email |
 | **Password** | Your CAME Access account password |
-| **Site ID** | The numeric site ID from the CAME Access web app (the number in the `cameconnect.net` site URL) |
-| **SIP password** | The SIP password for your Mobile App slot (see below) |
+| **Site ID** *(optional)* | The numeric site ID from the CAME Access web app (the number in the `cameconnect.net` site URL). Leave empty if your account has no CAME Connect site access |
+| **SIP password** *(optional)* | The SIP password for your Mobile App slot (see below). Required only when a Site ID is given |
 | **Local IP** *(optional)* | LAN IP of the XTS7 unit — stored for reference only, not used for door-open |
 
-Once you submit, the integration logs in to the CAME Access cloud API and, for the given site, discovers via the Bearer-only `/api/evo/v1/sites/{id}/plants` endpoint:
+### Two setup paths
+
+**Without a Site ID** — the case this integration was born for: your account has been invited to the unit but has no CAME Connect site of its own. Discovery uses the original `/sipaccounts` → `/sites` → `/devices` chain, which returns everything from the invitation alone. You get the **Open Door** button, using the BPT panel address from the API (or the built-in default if the API doesn't send one). No AUX buttons — the AUX list only exists in the site payload.
+
+**With a Site ID** — your account has CAME Connect access. Discovery uses the Bearer-only `/api/evo/v1/sites/{id}/plants` endpoint and finds, in addition:
 
 - The SIP username and BPT source address for **your** Mobile App slot (matched to your account email)
 - The BPT panel and target addresses
-- The list of **AUX outputs** configured on the entry panel
+- The list of **AUX outputs** configured on the entry panel — one button each
 - The SIP proxy host for your unit
 
 If the site has multiple XTS7 units you will be asked to pick one.
 
-### Why Site ID and SIP password are entered manually
+### Why Site ID and SIP password may be needed
 
-The CAME Access cloud API **no longer returns the SIP password or an FCM device token** for third-party callers, and the site-list endpoint requires a device token that is not available. The integration therefore uses the web dashboard's `plants` endpoint (which needs only the Bearer token) and asks you to supply:
+On newer accounts the CAME Access cloud API **no longer returns the SIP password or an FCM device token** to third-party callers, and the site-list endpoint requires a device token that is not available. When that happens the legacy chain can't complete, and the web dashboard's `plants` endpoint is used instead — it needs only the Bearer token, plus:
 
 - **Site ID** — open your site in the CAME Access web app at [cameconnect.net](https://cameconnect.net/); the number in the URL is the Site ID.
 - **SIP password** — the password for your Mobile App slot. If you don't know it, it can be recovered from the app's traffic (e.g. via [mitmproxy](https://mitmproxy.org/)); the digest password used on the wire is `BptX1pM0b1l3` + this value.
+
+If discovery *without* a Site ID fails only on a missing SIP password, enter the SIP password and leave the Site ID empty — the legacy chain then uses the one you typed.
 
 > **Note:** a device (FCM) token is *not* required. It is only used by the optional `xipregister` wake-up, which fails soft — door-open and AUX commands are delivered by SIP regardless.
 
@@ -254,7 +261,7 @@ The SIP digest password is `BptX1pM0b1l3` + your SIP password. The AUX command c
 
 1. [x] **Add** AUX support — one button per AUX output, sending a BPT `AUX_COMMAND` over SIP (tested on an XTS7 X1)
 2. [ ] **Test** on other Units like the 5 inch variant (also no way to test it)
-3. [ ] **Auto-discover the Site ID** — currently entered manually; the web dashboard's site-list call would remove this step
+3. [ ] **Auto-discover the Site ID** — optional today (setup works without it, minus AUX buttons) but still manual when you want AUX; the web dashboard's site-list call would remove this step
 
 ---
 

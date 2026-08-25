@@ -629,15 +629,20 @@ class CameAccessClient:
 
     # ── Discovery ──────────────────────────────────────────────────────────────
 
-    async def async_discover_devices(self) -> list[DiscoveredDevice]:
+    async def async_discover_devices(self, sip_password: str = "") -> list[DiscoveredDevice]:
         """
-        Full auto-discovery chain:
+        Full auto-discovery chain, for accounts without CAME Connect site access:
           1. /api/evo/v1/sipaccounts       → device_token, keycode, sip_user
           2. /api/evo/v1/sites             → site list
           3. /api/evo/v1/sites/{id}/devices → full module/feature/SipAccounts data
           4. /api/evo/v1/checkdomainip     → SIP proxy host
 
-        Returns a list of DiscoveredDevice (one per XTS7/BPT unit found).
+        This is the original single-unit path: everything, including the SIP
+        password, comes from the API. Newer CAME accounts no longer get the
+        password back, so ``sip_password`` may be supplied to fill that gap.
+
+        Returns a list of DiscoveredDevice (one per XTS7/BPT unit found), each
+        with no AUX outputs — this shape only yields the open-door button.
         Raises CameAccessDiscoveryError if nothing is found.
         """
         # Step 1 – SIP accounts (maps current user → their FCM device_token + keycode)
@@ -645,7 +650,9 @@ class CameAccessClient:
         if not sip_accounts:
             raise CameAccessDiscoveryError(
                 "No SIP accounts found. Make sure the CAME Access app is installed and "
-                "the account has accepted an invitation to an XTS7 unit."
+                "the account has accepted an invitation to an XTS7 unit. If the account "
+                "does have CAME Connect site access, enter the Site ID and SIP password "
+                "instead to use the /plants discovery path."
             )
 
         devices: list[DiscoveredDevice] = []
@@ -689,6 +696,7 @@ class CameAccessClient:
                             keycode=keycode,
                             device_token=device_token,
                             preferred_sip_user=sip_user_from_account,
+                            sip_password_override=sip_password,
                         )
                     except CameAccessDiscoveryError as exc:
                         _LOGGER.debug("Skipping device %s: %s", dev_id, exc)
@@ -1095,10 +1103,13 @@ def _extract_door_config(
     keycode: str,
     device_token: str,
     preferred_sip_user: str = "",
+    sip_password_override: str = "",
 ) -> DoorConfig:
     """
     Parse a raw device dict from /api/evo/v1/sites/{id}/devices and build a
-    DoorConfig.  Raises CameAccessDiscoveryError if required fields are absent.
+    DoorConfig.  ``sip_password_override`` is used when the payload carries no
+    SipPassword (newer CAME accounts).  Raises CameAccessDiscoveryError if
+    required fields are absent.
     """
     dev_keycode = str(raw_dev.get("Keycode", "") or keycode).strip()
     if not dev_keycode:
@@ -1168,6 +1179,10 @@ def _extract_door_config(
                             embedded_device_token = tok
                         if not src_addr:
                             src_addr = str(acc.get("BptL3Addr", "")).strip()
+
+    # The API stopped returning SipPassword to third-party callers on newer
+    # accounts; fall back to the one the user typed in the config flow.
+    sip_password = sip_password or sip_password_override
 
     # Validate
     missing = [k for k, v in [

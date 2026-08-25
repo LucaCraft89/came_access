@@ -1,7 +1,15 @@
 """Config flow for CAME Access integration.
 
-Step 1  – user enters email, password, optional local XTS7 IP
+Step 1  – user enters email, password, optional Site ID / SIP password /
+          local XTS7 IP
           → integration logs in and discovers devices from the cloud API
+
+          With a Site ID, discovery uses the CAME Connect ``/plants``
+          endpoint and yields the open-door button plus one button per AUX
+          output.  Without one — the case this integration was born for,
+          where the account only has access to the single unit and not to a
+          CAME Connect site — discovery falls back to the original
+          ``/sipaccounts`` chain, which yields the open-door button alone.
 
 Step 2  (only if multiple devices found)
         – user picks the device to control
@@ -62,10 +70,10 @@ STEP_USER_SCHEMA = vol.Schema(
                 autocomplete="current-password",
             )
         ),
-        vol.Required(CONF_SITE_ID): selector.TextSelector(
+        vol.Optional(CONF_SITE_ID, default=""): selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT)
         ),
-        vol.Required(CONF_SIP_PASSWORD): selector.TextSelector(
+        vol.Optional(CONF_SIP_PASSWORD, default=""): selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
         ),
         vol.Optional(CONF_LOCAL_IP, default=""): selector.TextSelector(
@@ -106,7 +114,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._username: str = ""
         self._password: str = ""
         self._sip_password: str = ""
-        self._site_id: str = ""
+        self._site_id: int | str = ""
         self._local_ip: str = ""
         self._discovered: list[DiscoveredDevice] = []
 
@@ -117,20 +125,32 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
             local_ip = user_input.get(CONF_LOCAL_IP, "").strip()
+            sip_password = user_input.get(CONF_SIP_PASSWORD, "")
+            raw_site_id = str(user_input.get(CONF_SITE_ID, "")).strip()
 
-            try:
-                site_id = int(str(user_input[CONF_SITE_ID]).strip())
-            except (ValueError, TypeError):
-                errors["base"] = "invalid_site_id"
-                return self.async_show_form(
-                    step_id="user",
-                    data_schema=STEP_USER_SCHEMA,
-                    errors=errors,
-                )
-            sip_password = user_input[CONF_SIP_PASSWORD]
+            site_id: int | None = None
+            if raw_site_id:
+                try:
+                    site_id = int(raw_site_id)
+                except (ValueError, TypeError):
+                    errors["base"] = "invalid_site_id"
+                    return self.async_show_form(
+                        step_id="user",
+                        data_schema=STEP_USER_SCHEMA,
+                        errors=errors,
+                    )
+                if not sip_password:
+                    # The /plants payload never carries the SIP password.
+                    errors["base"] = "sip_password_required"
+                    return self.async_show_form(
+                        step_id="user",
+                        data_schema=STEP_USER_SCHEMA,
+                        errors=errors,
+                    )
 
-            # Prevent duplicate entries for the same account + site
-            await self.async_set_unique_id(f"{username.lower()}:{site_id}")
+            # Prevent duplicate entries for the same account (+ site, when given)
+            unique_id = f"{username.lower()}:{site_id}" if site_id is not None else username.lower()
+            await self.async_set_unique_id(unique_id)
             self._abort_if_unique_id_configured()
 
             session = async_get_clientsession(self.hass)
@@ -147,7 +167,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 try:
-                    devices = await client.async_discover_site_devices(site_id, sip_password)
+                    if site_id is not None:
+                        devices = await client.async_discover_site_devices(site_id, sip_password)
+                    else:
+                        # No CAME Connect site access: original single-unit path.
+                        devices = await client.async_discover_devices(sip_password)
                 except CameAccessDiscoveryError as exc:
                     _LOGGER.warning("CAME Access discovery failed: %s", exc)
                     errors["base"] = "no_devices"
@@ -160,7 +184,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._username = username
                     self._password = password
                     self._sip_password = sip_password
-                    self._site_id = site_id
+                    self._site_id = site_id if site_id is not None else ""
                     self._local_ip = local_ip
                     self._discovered = devices
 
@@ -258,11 +282,14 @@ class CameAccessOptionsFlow(config_entries.OptionsFlow):
         entry = self.config_entry
         username = entry.data[CONF_USERNAME]
         password = entry.data[CONF_PASSWORD]
-        sip_password = entry.data[CONF_SIP_PASSWORD]
-        try:
-            site_id = int(str(entry.data[CONF_SITE_ID]).strip())
-        except (ValueError, TypeError):
-            return self.async_abort(reason="invalid_site_id")
+        sip_password = entry.data.get(CONF_SIP_PASSWORD, "")
+        raw_site_id = str(entry.data.get(CONF_SITE_ID, "") or "").strip()
+        site_id: int | None = None
+        if raw_site_id:
+            try:
+                site_id = int(raw_site_id)
+            except (ValueError, TypeError):
+                return self.async_abort(reason="invalid_site_id")
         local_ip = entry.data.get(CONF_LOCAL_IP, "")
         target_device_id = int(entry.data[CONF_DEVICE_ID])
 
@@ -271,7 +298,10 @@ class CameAccessOptionsFlow(config_entries.OptionsFlow):
 
         try:
             await client.async_login()
-            devices = await client.async_discover_site_devices(site_id, sip_password)
+            if site_id is not None:
+                devices = await client.async_discover_site_devices(site_id, sip_password)
+            else:
+                devices = await client.async_discover_devices(sip_password)
         except CameAccessAuthError:
             return self.async_abort(reason="invalid_auth")
         except (CameAccessApiError, CameAccessDiscoveryError) as exc:
